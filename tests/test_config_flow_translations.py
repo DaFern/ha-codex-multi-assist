@@ -40,7 +40,7 @@ def test_guidance_and_all_repair_flows_have_matching_translations():
     assert strings == json.loads(TRANSLATION.read_text())
     assert set(strings["options"]["step"]["init"]["menu_options"]) == {
         "settings", "agents", "voice_match", "music", "room_music_defaults", "guest", "questions",
-        "mcp",
+        "mcp", "sentence_calls",
     }
     question = strings["options"]["step"]["questions"]
     assert question["data"]["question_stt_engine"] == "Question transcription engine"

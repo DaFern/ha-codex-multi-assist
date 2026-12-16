@@ -269,9 +269,43 @@ class CodexAssistOptionsFlow(RoomMusicOptionsMixin, MCPOptionsMixin, config_entr
             return self.async_abort(reason="learning_reconfigure_required")
         menu = ["settings", "agents", "voice_match"]
         if satellite_tools_supported():
-            menu.extend(["music", "room_music_defaults", "guest", "questions"])
+            menu.extend(["music", "room_music_defaults", "guest", "questions", "sentence_calls"])
         menu.append("mcp")
         return self.async_show_menu(step_id="init", menu_options=menu)
+
+    async def async_step_sentence_calls(self, user_input=None):
+        """Explicitly authorise selected native sentence routines for all speakers."""
+        if not satellite_tools_supported():
+            return self.async_abort(reason="satellite_requires_current_ha")
+        from .sentence_calls import CONF_SENTENCE_CALLS, CONF_SENTENCE_REVISIONS, sentence_grants
+
+        errors = {}
+        if user_input is not None:
+            selected = user_input.get(CONF_SENTENCE_CALLS, [])
+            try:
+                revisions = sentence_grants(self.hass, selected)
+            except Exception:
+                errors["base"] = "invalid_sentence_automations"
+            else:
+                options = dict(self.config_entry.options)
+                if selected:
+                    options[CONF_SENTENCE_CALLS] = selected
+                    options[CONF_SENTENCE_REVISIONS] = revisions
+                else:
+                    options.pop(CONF_SENTENCE_CALLS, None)
+                    options.pop(CONF_SENTENCE_REVISIONS, None)
+                return self.async_create_entry(title="", data=options)
+        return self.async_show_form(
+            step_id="sentence_calls",
+            data_schema=vol.Schema({
+                vol.Optional(CONF_SENTENCE_CALLS, description={
+                    "suggested_value": self.config_entry.options.get(CONF_SENTENCE_CALLS, []),
+                }): selector.EntitySelector(selector.EntitySelectorConfig(
+                    domain="automation", multiple=True,
+                )),
+            }),
+            errors=errors,
+        )
 
     async def async_step_questions(self, user_input=None):
         """Choose unfiltered transcription only for HA-configured questions."""

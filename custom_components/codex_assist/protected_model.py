@@ -150,6 +150,9 @@ async def async_fixed_tool_turn(hass, client, profile, payload, context, text, l
         )
 
     for round_number in range(MAX_ROUNDS + 1):
+        before_model = payload.get("before_model")
+        if before_model is not None:
+            await before_model()
         timer_validate = payload.get("timer_validate")
         if timer_validate is not None:
             try:
@@ -240,6 +243,9 @@ async def async_fixed_tool_turn(hass, client, profile, payload, context, text, l
                 )
             tool = tools[call.name]
             tool.remaining_actions = 32 - completed
+            before_tool = payload.get("before_tool")
+            if before_tool is not None:
+                await before_tool(tool, call.arguments)
             result = await tools[call.name].async_call(
                 hass, llm.ToolInput(tool_name=call.name, tool_args=call.arguments), llm_context,
             )

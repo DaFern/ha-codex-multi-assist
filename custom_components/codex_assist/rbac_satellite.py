@@ -97,12 +97,14 @@ class ProtectedSatelliteDispatcher:
             candidate_entity_ids=candidate_entity_ids,
             room_defaults_provider=lambda: entry.options.get(CONF_ROOM_MUSIC_DEFAULTS, {}),
             timer_satellites_provider=lambda: entry.options.get("protected_satellite_ids", []),
+            sentence_options_provider=lambda: entry.options,
         )
 
     def __init__(
         self, hass, runtime, *, key_provider, guest_role_provider, candidate_entity_ids,
         room_defaults_provider=None,
         timer_satellites_provider=None,
+        sentence_options_provider=None,
     ):
         self.hass = hass
         self._runtime = runtime
@@ -111,6 +113,7 @@ class ProtectedSatelliteDispatcher:
         self._candidates = candidate_entity_ids
         self._room_defaults_provider = room_defaults_provider or (lambda: {})
         self._timer_satellites_provider = timer_satellites_provider
+        self._sentence_options_provider = sentence_options_provider
         self._validator = None
         self._closed = False
         self._scopes = {}
@@ -219,6 +222,23 @@ class ProtectedSatelliteDispatcher:
                 ):
                     return result
                 return denied
+            if prepared.verified and self._sentence_options_provider is not None:
+                from .sentence_calls import prepare_sentence_call
+
+                def sentence_current():
+                    return not self._closed and self._key_provider() == key
+
+                payload = prepare_sentence_call(
+                    self.hass, options_provider=self._sentence_options_provider,
+                    request_current=sentence_current, text=prepared.text,
+                    satellite_id=admission.connection.satellite_id,
+                    context=admission.context, expires=admission.expires,
+                )
+                if payload is not None:
+                    result = await handler(payload, admission.context)
+                    if sentence_current() and self._validator(admission) is True:
+                        return result
+                    return denied
             matched = prepared.voice is not None
             role_id = None if matched else self._guest_role_provider()
             candidates = self._candidates() if callable(self._candidates) else self._candidates

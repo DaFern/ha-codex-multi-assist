@@ -182,7 +182,7 @@ typed brightness/colour, fan speed, thermostat,
 ordinary-blind and generic media/TV controls; music stop/mute/seek/shuffle/repeat;
 compound requests and useful failure/target feedback. Every action retains fresh
 speaker, native/RBAC, exposure, device-feature and parameter checks. Doors, garage
-doors, locks, alarms, scripts and arbitrary services remain excluded. See the
+doors, locks, alarms, arbitrary scripts and arbitrary services remain excluded. See the
 [current capability checkpoint](docs/RBAC_ASSIST.md#consolidated-ordinary-control-overhaul--deployed-physical-acceptance-pending).
 
 **Configured satellite questions (source update):** HA-authored `ask_question`
@@ -280,6 +280,23 @@ The experimental [speaker automation extension](docs/SPEAKER_AUTOMATIONS.md)
 adds a **Voice Match sentence** trigger and **Recognised speaker is** condition.
 Reuse one voice profile across automations, without a shared last-speaker sensor.
 It requires separate reviewed deployment and must not authorise sensitive actions.
+
+**Guest sentence calls (development source):** explicitly select native HA
+sentence automations whose configured outcomes may be used by any speaker on
+the protected satellites. Native conditions/modes remain; editing an automation
+requires renewed approval. Playback handoff waits for both native pipeline and
+acknowledgement completion. This is not arbitrary script access or a permission
+grant inferred from a sentence. See [scope and limits](docs/SENTENCE_CALLS.md).
+
+**Spoken progress (development source):** protected satellite queries and controls
+use “Just checking that” or “One moment” alongside slower processing, with no chime
+or success claim. Model/non-audio work runs concurrently; final speech and potentially
+audible actions wait for playback. Permission checks stay on the original voice task.
+Sentence routines reuse their existing acknowledgement, and immediate local
+replies/configured-question answers stay single-response. The private companion's
+versioned in-turn progress interface is required; ordinary native announcements
+are deliberately never used. Unsupported clients retain their normal reply.
+See [scope and validation](docs/VOICE_ACKNOWLEDGEMENTS.md).
 
 The setup offers one everyday **Voice Match** STT choice
 on HA 2026.10+: configure its internal backend address and personalisation key

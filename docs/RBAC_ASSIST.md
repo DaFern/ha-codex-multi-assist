@@ -1,5 +1,15 @@
 # RBAC-protected Assist development
 
+## Guest sentence grants — source only, deployment pending
+
+The separately approved development path allows explicitly selected native HA
+sentence automations for any speaker, with no inherited identity or general
+script/intent access. Native conditions, one-use STT proof, revision pinning and
+post-playback handoff remain mandatory. This intentionally delegates the selected
+routine's outcomes, not the caller's ordinary device rights. No live guest
+selection or new automation has been saved yet.
+See [the detailed boundary](SENTENCE_CALLS.md).
+
 ## Consolidated ordinary-control overhaul — deployed, physical acceptance pending
 
 The owner approved one capability-and-feedback overhaul after the audit found

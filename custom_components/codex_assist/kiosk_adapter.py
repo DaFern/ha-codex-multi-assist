@@ -76,6 +76,9 @@ class KioskSatelliteAdapter:
         self._removers = {}
         self._conversations = {}
         self._completion_hooks = {}
+        self._sentence_calls = {}
+        self._sentence_turns = {}
+        self._acknowledgements = {}
         self._enrollments = {}
         self._constructor = None
         self._guards = hass.data.setdefault(DATA_GUARDS, {})
@@ -161,6 +164,7 @@ class KioskSatelliteAdapter:
             raise ValueError("Satellite already has a foreign instance hook")
         previous = previous_guard[3] if takeover else satellite.__dict__.get(HOOK)
         self._drop_conversation(eid)
+        self._cancel_sentence_call(eid)
         self._restore_completion_hook(eid)
 
         # Revoke before publishing the new hook. Closing the old binding also
@@ -210,7 +214,18 @@ class KioskSatelliteAdapter:
                     previous_finished, finished = old[2], old[3]
 
             def playback_finished():
+                # Progress has its own turn/playback-ID action response.
+                # Native TTS callbacks remain exclusively final-turn callbacks.
+                if eid in self._acknowledgements:
+                    # An untagged stale callback neither ends this turn nor
+                    # confirms the independently identified progress playback.
+                    return
+                had_tts = getattr(satellite, "_run_has_tts", False)
                 finished()
+                record = self._sentence_calls.get(eid)
+                if record is not None and had_tts:
+                    record["playback_done"] = True
+                    self._maybe_start_sentence_call(satellite)
                 self._arm_window(satellite)
 
             self._completion_hooks[eid] = (
@@ -264,6 +279,7 @@ class KioskSatelliteAdapter:
         if state.speech_started:
             return
         self._drop_conversation(eid, connection)
+        self._cancel_sentence_call(eid)
         tasks = [task for task, entity in tuple(self._tasks.items()) if entity is satellite]
         for task in tasks:
             task.cancel()
@@ -343,6 +359,7 @@ class KioskSatelliteAdapter:
             # so a future authenticated connection can get a fresh binding.
             binding.close()
             self._drop_conversation(satellite.entity_id, connection)
+            self._cancel_sentence_call(satellite.entity_id)
             followup = self._followups.pop(satellite.entity_id, None)
             if followup is not None:
                 followup.cancel()
@@ -439,6 +456,8 @@ class KioskSatelliteAdapter:
     async def _accept(self, satellite, audio, start, end, wake_word, context):
         task = asyncio.current_task()
         self._tasks[task] = satellite
+        self._cancel_sentence_call(satellite.entity_id)
+        turn = self._sentence_turns[satellite.entity_id] = object()
         try:
             question = satellite._ask_question_future
             if question is not None:
@@ -501,6 +520,36 @@ class KioskSatelliteAdapter:
                 if state.deadline is not None and time.monotonic() > state.deadline:
                     state.clear()
                     return {"status": "denied", "completed": 0}, "This listening window ended."
+                if "sentence_reply" in payload:
+                    from .sentence_calls import PreparedSentenceCall
+
+                    call = payload.get("sentence_call")
+                    if call is not None:
+                        native_task = getattr(satellite, "_pipeline_task", None)
+                        if (
+                            not isinstance(call, PreparedSentenceCall) or not call.current()
+                            or not isinstance(native_task, asyncio.Task)
+                            or native_task is not asyncio.current_task()
+                        ):
+                            return (
+                                {"status": "denied", "completed": 0},
+                                "That routine is unavailable.",
+                            )
+                        record = {
+                            "call": call, "turn": turn, "pipeline_done": False,
+                            "playback_done": False, "task": None,
+                            "binding": self._bindings.get(satellite.entity_id),
+                            "connection_check": self._connection_checks.get(satellite.entity_id),
+                            "registered": er.async_get(self.hass).async_get(satellite.entity_id),
+                            "native_task": native_task, "native_done_callback": None,
+                        }
+                        record["timer"] = asyncio.get_running_loop().call_later(
+                            max(0, call.expires - time.monotonic()),
+                            self._cancel_sentence_call, satellite.entity_id, record,
+                        )
+                        self._sentence_calls[satellite.entity_id] = record
+                    pending = ("sentence",)
+                    return {"status": "completed", "completed": 0}, payload["sentence_reply"]
                 if "public_reply" in payload:
                     pending = ("public", payload["public_kind"])
                     return {"status": "completed", "completed": 0}, payload["public_reply"]
@@ -517,6 +566,37 @@ class KioskSatelliteAdapter:
                         {"status": "completed", "completed": 0},
                         "Okay, I've cleared the conversation context available to you.",
                     )
+                from .voice_acknowledgements import SpokenProgress
+
+                registry_entry = er.async_get(self.hass).async_get(satellite.entity_id)
+                binding_record = self._bindings.get(satellite.entity_id)
+                connection_check = self._connection_checks.get(satellite.entity_id)
+
+                def current():
+                    try:
+                        registered = er.async_get(self.hass).async_get(satellite.entity_id)
+                        return (
+                            not self._closed and self.entry.options is self._options
+                            and self._tasks.get(task) is satellite
+                            and self._entity(satellite.entity_id) is satellite
+                            and self._sentence_turns.get(satellite.entity_id) is turn
+                            and registered is registry_entry
+                            and self._registry_identity(registered)
+                            == self._enrollments[satellite.entity_id]
+                            and self._bindings.get(satellite.entity_id) is binding_record
+                            and binding_record is not None
+                            and self._connection_checks.get(satellite.entity_id) is connection_check
+                            and connection_check(binding_record[0]) is True
+                            and satellite._ask_question_future is None
+                            and satellite._wake_word_intercept_future is None
+                            and satellite._pipeline_task is task
+                            and async_get_pipeline(
+                                self.hass, satellite._resolve_pipeline(),
+                            ) is pipeline
+                        )
+                    except Exception:
+                        return False
+
                 history, candidates = self._history.previous(
                     satellite.entity_id, binding_id, channel, view,
                 )
@@ -531,9 +611,27 @@ class KioskSatelliteAdapter:
                     music.consume_saved_choices = lambda: self._history.async_consume_choices(
                         satellite.entity_id, binding_id,
                     )
-                result, reply = await async_entry_voice_handler(
-                    self.hass, self.entry, agent.profile, payload, ctx, text, language,
-                )
+                progress = SpokenProgress(current=current, validate=payload["validate"])
+                try:
+                    await progress.start(
+                        satellite, text, active=self._acknowledgements, context=ctx,
+                    )
+                    payload["before_tool"] = progress.before_tool
+                    payload["before_model"] = progress.before_model
+                    result, reply = await async_entry_voice_handler(
+                        self.hass, self.entry, agent.profile, payload, ctx, text, language,
+                    )
+                    # Final speech/history and sentence/audio handoffs never
+                    # race the receipt. Tool effects kept their original owner.
+                    await progress.wait()
+                except Exception:
+                    # Join before any ordinary error-response fallback too.
+                    await progress.wait()
+                    raise
+                finally:
+                    payload.pop("before_tool", None)
+                    payload.pop("before_model", None)
+                    await progress.close()
                 followup = payload
                 dialogue = payload.get("turn_dialogue", [
                     {"role": "user", "content": str(text)},
@@ -547,7 +645,9 @@ class KioskSatelliteAdapter:
 
             async def accepted(result):
                 if result.get("status") == "completed" and pending is not None:
-                    if pending[0] == "public":
+                    if pending[0] == "sentence":
+                        state.clear()
+                    elif pending[0] == "public":
                         if pending[1] == "time":
                             state.reply_ready()
                         else:
@@ -587,13 +687,21 @@ class KioskSatelliteAdapter:
             )
             if not isinstance(result, dict) or result.get("status") != "completed":
                 state.clear()
+                self._cancel_sentence_call(satellite.entity_id)
+            elif pending is not None and pending[0] == "sentence":
+                record = self._sentence_calls.get(satellite.entity_id)
+                if record is not None:
+                    record["pipeline_done"] = True
+                    self._maybe_start_sentence_call(satellite)
             elif followup is not None:
                 self._start_followup(satellite, connection, state, followup)
         except asyncio.CancelledError:
             self._drop_conversation(satellite.entity_id)
+            self._cancel_sentence_call(satellite.entity_id)
             raise
         except Exception:
             self._drop_conversation(satellite.entity_id)
+            self._cancel_sentence_call(satellite.entity_id)
             satellite._internal_on_pipeline_event(PipelineEvent(PipelineEventType.ERROR, {
                 "code": "protected-satellite-denied",
                 "message": "Protected voice routing is unavailable.",
@@ -601,6 +709,94 @@ class KioskSatelliteAdapter:
             satellite._internal_on_pipeline_event(PipelineEvent(PipelineEventType.RUN_END))
         finally:
             self._tasks.pop(task, None)
+
+    def _cancel_sentence_call(self, eid, expected=None):
+        record = self._sentence_calls.get(eid)
+        if record is None or (expected is not None and record is not expected):
+            return
+        self._sentence_calls.pop(eid, None)
+        record["timer"].cancel()
+        if record["native_done_callback"] is not None:
+            record["native_task"].remove_done_callback(record["native_done_callback"])
+        if record["task"] is not None and record["task"] is not asyncio.current_task():
+            record["task"].cancel()
+
+    def _maybe_start_sentence_call(self, satellite):
+        """Actual playback completion AND pipeline completion precede native admission."""
+        eid = satellite.entity_id
+        record = self._sentence_calls.get(eid)
+        if (
+            record is None or record["task"] is not None
+            or not record["pipeline_done"] or not record["playback_done"]
+        ):
+            return
+        native_task = record["native_task"]
+        if not native_task.done():
+            if record["native_done_callback"] is None:
+                def native_done(_future):
+                    if self._sentence_calls.get(eid) is record:
+                        self._maybe_start_sentence_call(satellite)
+                record["native_done_callback"] = native_done
+                native_task.add_done_callback(native_done)
+            return
+        if native_task.cancelled() or native_task.exception() is not None:
+            self._cancel_sentence_call(eid, record)
+            return
+        call = record["call"]
+        binding = record["binding"]
+        connection_check = record["connection_check"]
+
+        def current():
+            try:
+                registered = er.async_get(self.hass).async_get(eid)
+                return (
+                    not self._closed and self.entry.options is self._options
+                    and self._entity(eid) is satellite
+                    and self._sentence_turns.get(eid) is record["turn"]
+                    and self._bindings.get(eid) is binding and binding is not None
+                    and self._connection_checks.get(eid) is connection_check
+                    and connection_check(binding[0]) is True
+                    and registered is record["registered"]
+                    and self._registry_identity(registered) == self._enrollments[eid]
+                    and satellite._ask_question_future is None
+                    and satellite._wake_word_intercept_future is None
+                    and satellite.state == "idle"
+                    and getattr(satellite, "_pipeline_task", None) is native_task
+                    and not any(entity is satellite for entity in self._tasks.values())
+                )
+            except Exception:
+                return False
+
+        async def run():
+            try:
+                if not current() or not call.current():
+                    return
+                # Remove the queued capability before admitting its one native
+                # routine. Later voice turns do not cancel an already admitted
+                # automation; its own native conditions/mode govern execution.
+                self._sentence_calls.pop(eid, None)
+                record["timer"].cancel()
+                result = await call.async_execute(current)
+                response = getattr(result, "conversation_response", None)
+                if result is None:
+                    response = "That routine couldn't run right now."
+                if type(response) is str and 0 < len(response) <= 4096 and current():
+                    await self.hass.services.async_call(
+                        "assist_satellite", "announce",
+                        {"entity_id": eid, "message": response, "preannounce": False},
+                        blocking=True, context=call.context,
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # No automatic retry: a native routine may already have acted.
+                pass
+            finally:
+                self._cancel_sentence_call(eid, record)
+
+        record["task"] = self.hass.async_create_background_task(
+            run(), "codex-selected-sentence-call", eager_start=False,
+        )
 
     def _start_followup(self, satellite, connection, state, payload):
         """Report only this turn's failed feedback, after its native TTS finishes."""
@@ -658,6 +854,8 @@ class KioskSatelliteAdapter:
     def close(self):
         """Revoke first. Restore only our exact hook, never a newer peer's hook."""
         self._closed = True
+        for eid in tuple(self._sentence_calls):
+            self._cancel_sentence_call(eid)
         for eid in tuple(self._conversations):
             self._drop_conversation(eid)
         tasks = set(self._tasks)

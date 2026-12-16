@@ -209,6 +209,7 @@
           "room_music_defaults": "Room music defaults",
           "guest": "Guest voice role (development preview)",
           "questions": "Configured satellite questions",
+          "sentence_calls": "Guest sentence calls",
           "mcp": "MCP servers (read-only preview)"
         }
       },
@@ -233,6 +234,12 @@
       "room_music_save": {
         "title": "Room defaults could not be saved",
         "description": "No draft changes were saved. If a room or player is no longer valid, restore it and retry, or close this dialog and start again. If settings changed elsewhere, close and reopen to review the latest defaults."
+      },
+      "sentence_calls": {
+        "title": "Guest sentence calls",
+        "description": "Anyone speaking to a protected satellite may invoke the selected automations by their sentence triggers. This explicitly authorises their configured actions, including called scripts and wildcard slot values, even without device permissions. Select only routines whose outcomes and spoken data are safe for guests. Native conditions and modes still apply. Changing an automation requires saving this approval again; changes inside called scripts are not separately pinned. No routines are allowed by default. Saving reloads this Codex entry.",
+        "data": {"guest_sentence_automation_ids": "Guest-allowed sentence automations"},
+        "errors": {"invalid_sentence_automations": "Select up to 32 enabled native automations with valid sentence triggers."}
       },
       "questions": {
         "title": "Configured satellite questions",

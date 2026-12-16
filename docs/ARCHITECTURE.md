@@ -92,6 +92,24 @@ first milestone, not its full identity, per-user policy or write-approval design
 
 ### Voice Match satellite access
 
+`voice_acknowledgements.py` supplies finite progress speech for verified protected
+requests concurrently with the model, using an owned/joined audio-only child
+and an explicit versioned, encrypted companion progress interface, never a native
+announcement. Exact turn/playback-ID action responses confirm intermediate audio;
+untagged native callbacks cannot confirm it or finish the turn while it plays.
+Model/policy/tool execution remains on the original task. Owner-side model/tool
+hooks recheck scope and gate potentially audible effects until playback completes.
+Clients without the exact interface retain ordinary operation without progress.
+Sentence calls reuse their own native pre-action speech. See
+[the scope and physical acceptance limits](VOICE_ACKNOWLEDGEMENTS.md).
+
+`sentence_calls.py` is a default-off explicit grant to selected native sentence
+automations. The dispatcher verifies/consumes the private STT handoff before
+HassIL matching; a one-use revision-pinned capability crosses the completed
+pipeline/playback boundary before native condition-preserving admission.
+No global sentence processor, model script tool or administrator impersonation
+is enabled. See [the grant and lifecycle limits](SENTENCE_CALLS.md).
+
 `timer_http.py` is a separate finite, authenticated exact-ID touch-control route
 for compatible kiosk clients. It uses the HA bearer account and a separate
 versioned RBAC control oracle, not voice admission or a guest override. A

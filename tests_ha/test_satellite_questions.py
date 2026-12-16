@@ -202,10 +202,14 @@ async def test_native_question_routes_to_capture_not_protected_model(adapter_mod
     module = adapter_module
     adapter = object.__new__(module.KioskSatelliteAdapter)
     adapter._tasks = {}
+    adapter._sentence_calls, adapter._sentence_turns = {}, {}
     adapter._answer_question = AsyncMock()
     protected = AsyncMock(side_effect=AssertionError("Question ran ordinary protected tools"))
     monkeypatch.setattr(module, "async_run_protected_pipeline", protected)
-    satellite = SimpleNamespace(_ask_question_future=asyncio.get_running_loop().create_future())
+    satellite = SimpleNamespace(
+        entity_id="assist_satellite.synthetic",
+        _ask_question_future=asyncio.get_running_loop().create_future(),
+    )
     await adapter._accept(
         satellite, object(),
         adapter_module.PipelineStage.STT, adapter_module.PipelineStage.TTS, None, None,

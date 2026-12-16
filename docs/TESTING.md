@@ -1,5 +1,40 @@
 # Testing
 
+## Spoken progress acknowledgements — source only
+
+The prior native-announcement design failed physically because the kiosk's
+announcement path aborts the command. It was rolled back; its old simulated
+passes did not establish client compatibility.
+
+The replacement tests exercise exact versioned native action discovery and
+response parsing, capability fallback, matching turn/playback receipts, duplicate
+untagged callbacks, policy/transport/options/key/registry changes, new turns,
+cancellation/timeouts and bounded exact-ID cleanup. Failure cancels the owner
+before a slow cleanup can finish. Selected sentence routines, configured questions
+and immediate replies remain single-response. Model/known quiet work runs
+concurrently; final speech/audible effects wait. No effect is replayed.
+
+Current-native selection (progress, sentence calls, questions and paired satellite
+admission): **329 passed**. Minimum-native selection: **118 passed, 211
+unsupported-path skips**. Full fast suite: **1,110 passed plus 32 subtests**.
+Ruff passed. The companion's actual pure-Dart session regressions separately
+reproduce the original abort and exercise the replacement protocol: standalone
+analysis passed and **92 tests passed** (60 session, 32 unchanged timer-client).
+Flutter manager/catalogue and Kotlin encrypted-owner E2E tests are present but
+were not run without the full toolchain. Android compilation and
+physical/exact-live-HA acceptance remain gates;
+see [the protocol and limits](VOICE_ACKNOWLEDGEMENTS.md).
+
+## Selected guest sentence calls — local development
+
+New tests cover real native sentence automations with scoped guest grants,
+HassIL slot matching, native trigger/state conditions, no administrator caller,
+one-use execution and ambiguous/stale selection refusal. Playback tests require
+actual TTS completion plus native pipeline task completion, including the early
+TTS-completion ordering. Options/key/connection/registry/automation changes,
+expiry, new turns, forged text and replay revoke queued calls.
+See [the design and deployment limits](SENTENCE_CALLS.md).
+
 ## Transcribe-first authorisation and public clock replies
 
 The revised protected path verifies its private STT handoff before finite public
